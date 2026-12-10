@@ -11,14 +11,23 @@ const { notify } = require('./guild-log');
 
 const SPAM_WINDOW_MS = 30_000;
 const SPAM_CHANNEL_THRESHOLD = 3;
-// "lol" in three channels is a member being quick, not spam.
-const MIN_CONTENT_CHARS = 10;
 
 function normalize(content) {
     return String(content ?? '')
         .toLowerCase()
         .replace(/\s+/g, ' ')
         .trim();
+}
+
+// A run can be text, a link or an embed-only message, so the compared payload is the text when
+// there is one and the embed's url/title/description when the text is empty. A link posted as text
+// needs nothing extra: it is already the content.
+function keyOf(message) {
+    const text = normalize(message.content);
+    if (text) return text;
+
+    const embeds = message.embeds ?? [];
+    return normalize(embeds.map(embed => `${embed.url ?? ''} ${embed.title ?? ''} ${embed.description ?? ''}`).join(' '));
 }
 
 function createSpamGuard({ client, store, log = console, now = Date.now }) {
@@ -28,8 +37,8 @@ function createSpamGuard({ client, store, log = console, now = Date.now }) {
     async function handle(message) {
         if (message.author?.bot || !message.guild) return;
 
-        const key = normalize(message.content);
-        if (key.length < MIN_CONTENT_CHARS) return;
+        const key = keyOf(message);
+        if (!key) return; // attachment-only: no comparable payload
 
         const at = now();
         const entries = (seen.get(message.author.id) ?? []).filter(entry => at - entry.at < SPAM_WINDOW_MS);
@@ -53,10 +62,12 @@ function createSpamGuard({ client, store, log = console, now = Date.now }) {
         const deletedCount = deleted.filter(result => result.status === 'fulfilled').length;
 
         const muted = await applyMuteRole(message, member);
+        const channelList = [...channels].join(', ');
 
-        // Fire and forget: the punishment is already done, and a slow log channel must not delay it.
-        const outcome = `${deletedCount} of ${hits.length} message(s) deleted in ${channels.size} channels · ${muted}`;
-        notify(client, store, message.guild.id, `🚫 Cross-channel spam by <@${author.id}> (${author.username}) — ${outcome}`).catch(
+        // Goes to stdout and therefore to bot.log too: a hit is visible without opening Discord.
+        log.log(`[spam] ${author.id}(${author.username}) ${hits.length} message(s) in ${channels.size} channels (${channelList}) · ${deletedCount} deleted · ${muted}`);
+        // The alert tags the author, so a moderator can act on the right member without searching.
+        notify(client, store, message.guild.id, `🚫 Cross-channel spam by <@${author.id}> (${author.username}) — ${deletedCount} of ${hits.length} message(s) deleted in ${channels.size} channels · ${muted}`, [author.id]).catch(
             () => {},
         );
     }
@@ -86,4 +97,4 @@ function createSpamGuard({ client, store, log = console, now = Date.now }) {
     return { handle, seen };
 }
 
-module.exports = { createSpamGuard, normalize, SPAM_WINDOW_MS, SPAM_CHANNEL_THRESHOLD, MIN_CONTENT_CHARS };
+module.exports = { createSpamGuard, normalize, keyOf, SPAM_WINDOW_MS, SPAM_CHANNEL_THRESHOLD };

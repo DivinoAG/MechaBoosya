@@ -20,6 +20,8 @@ function harness({ rolePosition = 10, muteRolePosition = 5, roleAddRejects = fal
     // Records any timeout call: the muted role is the punishment, so this must stay empty.
     const timeouts = [];
     const rolesAdded = [];
+    // What the guard writes to the server terminal (console), captured as one string per call.
+    const lines = [];
 
     const logChannel = {
         send: async payload => {
@@ -66,10 +68,11 @@ function harness({ rolePosition = 10, muteRolePosition = 5, roleAddRejects = fal
         };
     }
 
-    function message({ id, userId = 'u1', content = TEXT, channelId, channelName = channelId, bot = false }) {
+    function message({ id, userId = 'u1', content = TEXT, channelId, channelName = channelId, bot = false, embeds }) {
         return {
             id,
             content,
+            embeds,
             channelId,
             channel: { id: channelId, name: channelName },
             author: { id: userId, bot, username: `user-${userId}` },
@@ -88,9 +91,18 @@ function harness({ rolePosition = 10, muteRolePosition = 5, roleAddRejects = fal
         clock += ms;
     };
 
-    const guard = createSpamGuard({ client, store, log: { error: () => {}, warn: () => {}, log: () => {} }, now });
+    const guard = createSpamGuard({
+        client,
+        store,
+        log: {
+            log: (...args) => lines.push(args.join(' ')),
+            error: (...args) => lines.push(args.join(' ')),
+            warn: () => {},
+        },
+        now,
+    });
 
-    return { guard, message, deleted, log, timeouts, rolesAdded, advance };
+    return { guard, message, deleted, log, lines, timeouts, rolesAdded, advance };
 }
 
 test.afterEach(() => {
@@ -114,8 +126,48 @@ test('the same text in three channels is deleted and the alert is written', asyn
     assert.match(h.log[0].content, /<@u1>/);
     assert.match(h.log[0].content, /3 channels/);
     assert.match(h.log[0].content, /not set, nobody muted/, 'the alert says what happened about the mute');
+    assert.deepStrictEqual(h.log[0].allowedMentions, { parse: [], users: ['u1'] }, 'the alert tags the author and nothing else');
     assert.deepStrictEqual(h.timeouts, [], 'the role is the punishment, never a timeout');
-    assert.deepStrictEqual(h.log[0].allowedMentions, { parse: [] }, 'the alert must not ping anyone');
+    assert.strictEqual(h.lines.length, 1, 'a hit is written to the server terminal as well');
+    assert.match(h.lines[0], /^\[spam\] u1\(user-u1\) 3 message\(s\) in 3 channels \(c1, c2, c3\) · 3 deleted/);
+});
+
+test('a four-character repeat is a hit: there is no minimum length', async () => {
+    const h = harness();
+    for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
+        await h.guard.handle(h.message({ id, channelId, content: 'Test' }));
+    }
+
+    assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3']);
+});
+
+test('the same link pasted in three channels is a hit', async () => {
+    const h = harness();
+    const link = 'https://example.com/free-nitro';
+    for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
+        await h.guard.handle(h.message({ id, channelId, content: link }));
+    }
+
+    assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3']);
+});
+
+test('an embed-only message carries the payload: same embed in three channels is a hit', async () => {
+    const h = harness();
+    const embed = { url: 'https://example.com/free-nitro', title: 'FREE NITRO' };
+    for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
+        await h.guard.handle(h.message({ id, channelId, content: '', embeds: [embed] }));
+    }
+
+    assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3']);
+});
+
+test('an empty message and a different embed do not match each other', async () => {
+    const h = harness();
+    await h.guard.handle(h.message({ id: 'm1', channelId: 'c1', content: '', embeds: [{ url: 'https://a.example' }] }));
+    await h.guard.handle(h.message({ id: 'm2', channelId: 'c2', content: '', embeds: [{ url: 'https://b.example' }] }));
+    await h.guard.handle(h.message({ id: 'm3', channelId: 'c3', content: 'some actual text' }));
+
+    assert.deepStrictEqual(h.deleted, []);
 });
 
 test('the same text from different members is not spam, however many channels it reaches', async () => {
@@ -203,14 +255,13 @@ test('different text in three channels is not spam', async () => {
     assert.deepStrictEqual(h.deleted, []);
 });
 
-test('very short messages are ignored even across three channels', async () => {
+test('very short messages are caught like any other repeat', async () => {
     const h = harness();
     for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
         await h.guard.handle(h.message({ id, channelId, content: 'lol' }));
     }
 
-    assert.deepStrictEqual(h.deleted, []);
-    assert.deepStrictEqual(h.timeouts, []);
+    assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3']);
 });
 
 test('messages from bots are ignored', async () => {
