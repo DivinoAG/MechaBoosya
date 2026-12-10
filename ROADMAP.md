@@ -150,6 +150,14 @@ down, and I run on that Mac, so no alert can reach *me* while it is off. Split t
       Implemented with a typed `ScanAborted`: no export is written, the ranking is not delivered, and
       a second caller waiting on the same scan gets the same message instead of hanging.
 
+## F. Anti-spam
+
+- [ ] **F1. Cross-channel duplicate spam guard.** The same text posted in three different channels
+      inside 30 s is one spam run, not conversation: the matching messages are deleted, the member
+      is timed out, the muted role is added when `SPAM_MUTE_ROLE_ID` is set, and the alert goes to
+      the configured log channel. Driven by `messageCreate`, so it sees exactly the channels the bot
+      can read. Bots, repeats inside one channel, and very short messages are ignored.
+
 ## Decisions taken
 
 - UTC stays the reference frame for a worldwide server; shift the posting hour, not the zone.

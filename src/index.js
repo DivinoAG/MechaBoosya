@@ -8,6 +8,7 @@ const { Client, Collection, GatewayIntentBits, REST, Routes } = require('discord
 const { getStore } = require('./utils/birthday-store');
 const { startBirthdayScheduler } = require('./utils/birthday-scheduler');
 const { loadCommands, createDispatcher } = require('./runtime');
+const { createSpamGuard } = require('./utils/spam-guard');
 
 const HEARTBEAT_PATH = process.env.HEARTBEAT_PATH || '/data/run/child.heartbeat';
 const DRAIN_MS = Number(process.env.DRAIN_MS || 60_000);
@@ -79,6 +80,10 @@ client.once('clientReady', async () => {
 });
 
 client.on('interactionCreate', interaction => dispatcher.handle(interaction));
+
+// Anti-spam rides on messageCreate, so it only ever sees channels the bot can read.
+const spamGuard = createSpamGuard({ client, store: getStore(), log: console });
+client.on('messageCreate', message => spamGuard.handle(message).catch(error => console.error('[spam] guard failed:', error)));
 
 function touchHeartbeat() {
     try {

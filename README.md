@@ -1,6 +1,6 @@
 # MechaBoosya
 
-Discord bot for a single community server. Two features: forum post rankings by reaction count, and a birthday tracker with daily announcements.
+Discord bot for a single community server. Three features: forum post rankings by reaction count, a birthday tracker with daily announcements, and a cross-channel anti-spam guard.
 
 Runs as a Node process inside its own container, supervised by `src/supervisor.js`, which exposes a small HTTP API for deploys and health. Deployed from `main`; every commit passes lint, types, a syntax check and the test suite (`.githooks/pre-commit`), and the same four run again on every push (GitHub Actions).
 
@@ -47,6 +47,8 @@ Interactions are acknowledged before any work starts (`deferReply`, or `deferUpd
 
 **Monthly digest.** On the last day of a month the bot posts the upcoming month's list, pins it, and then edits that same message once a day while the month runs, so late registrations appear without a new post. That daily edit happens at most once per day even across deploys, because the date is stored rather than held in memory. On rollover the previous message is unpinned and the next one is posted. **Changing the target channel deletes the old post and posts a new one there**, and switching the feature to `off` removes the pinned post. One message per guild, tracked in `monthly_posts`; needs **Manage Messages** to pin.
 
+**Anti-spam.** A `messageCreate` listener keeps the last 30 s of messages per author in memory. When the same text — lowercased, whitespace collapsed — appears in **3 distinct channels** inside that window, the guard deletes those messages, applies a 10-minute timeout, adds `SPAM_MUTE_ROLE_ID` when it is set and the role sits below the bot's, and writes one alert to the log channel. Repeats inside a single channel, messages shorter than 10 characters, and bots are ignored: the guard is for a burst pasted across the server, not for a member talking. State is memory-only, so a restart forgets a burst in progress. Needs **Manage Messages** to delete and **Moderate Members** (and a role above the member) to time out.
+
 **Archive.** A Hermes cron job (`/opt/data/scripts/mecha-boosya-ingest.sh`, every 6 h) copies new ranking exports into `llm-wiki/raw/cosplay-wishlist/<yyyy>/<mm>/` and pushes the wiki repo when something changed; a daily job (03:00) also refreshes `llm-wiki/raw/mecha-boosya/db/latest.sqlite`. Both are silent unless they do something or the health check fails. The 6-hour cadence is not a freshness limit: a ranking export only changes when someone runs `/forum-rank`.
 
 ## Configuration
@@ -80,6 +82,12 @@ Everything is read from the environment at module load. **Only variables listed 
 | `BIRTHDAY_DEFAULT_TIMEZONE` | `UTC` | until the guild overrides it |
 | `BIRTHDAY_ANNOUNCE_MINUTE_OF_DAY` | `5` | minutes past local midnight, i.e. 00:05 |
 | `SNAPSHOT_KEEP_DAYS` | `7` | how many daily database snapshots are kept |
+
+### Anti-spam
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SPAM_MUTE_ROLE_ID` | — | role added to a spammer (the `@muted` role); unset leaves the timeout as the only punishment |
 
 ### Storage and logging
 
