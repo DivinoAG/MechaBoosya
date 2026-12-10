@@ -8,15 +8,16 @@ require('../test-support/quiet-console').quietConsole();
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { createSpamGuard, SPAM_WINDOW_MS, SPAM_CHANNEL_THRESHOLD, SPAM_TIMEOUT_MS } = require('./spam-guard');
+const { createSpamGuard, SPAM_WINDOW_MS, SPAM_CHANNEL_THRESHOLD } = require('./spam-guard');
 
 const TEXT = 'free nitro at the link in my profile';
 const GUILD_ID = 'g1';
 const LOG_CHANNEL_ID = 'log1';
 
-function harness({ rolePosition = 10, muteRolePosition = 5, timeoutRejects = false } = {}) {
+function harness({ rolePosition = 10, muteRolePosition = 5, roleAddRejects = false } = {}) {
     const deleted = [];
     const log = [];
+    // Records any timeout call: the muted role is the punishment, so this must stay empty.
     const timeouts = [];
     const rolesAdded = [];
 
@@ -55,11 +56,11 @@ function harness({ rolePosition = 10, muteRolePosition = 5, timeoutRejects = fal
             id: userId,
             roles: {
                 add: async (role, reason) => {
+                    if (roleAddRejects) throw new Error('Missing Permissions');
                     rolesAdded.push({ userId, roleId: role.id, reason });
                 },
             },
             timeout: async (ms, reason) => {
-                if (timeoutRejects) throw new Error('Missing Permissions');
                 timeouts.push({ userId, ms, reason });
             },
         };
@@ -96,7 +97,7 @@ test.afterEach(() => {
     delete process.env.SPAM_MUTE_ROLE_ID;
 });
 
-test('the same text in three channels is deleted, the member timed out and the log written', async () => {
+test('the same text in three channels is deleted and the alert is written', async () => {
     const h = harness();
     const a = h.message({ id: 'm1', channelId: 'c1' });
     const b = h.message({ id: 'm2', channelId: 'c2' });
@@ -109,10 +110,11 @@ test('the same text in three channels is deleted, the member timed out and the l
     await h.guard.handle(c);
 
     assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3']);
-    assert.deepStrictEqual(h.timeouts, [{ userId: 'u1', ms: SPAM_TIMEOUT_MS, reason: 'cross-channel spam' }]);
     assert.strictEqual(h.log.length, 1);
     assert.match(h.log[0].content, /<@u1>/);
     assert.match(h.log[0].content, /3 channels/);
+    assert.match(h.log[0].content, /not set, nobody muted/, 'the alert says what happened about the mute');
+    assert.deepStrictEqual(h.timeouts, [], 'the role is the punishment, never a timeout');
     assert.deepStrictEqual(h.log[0].allowedMentions, { parse: [] }, 'the alert must not ping anyone');
 });
 
@@ -146,7 +148,8 @@ test('a bystander posting the same text loses nothing', async () => {
     await h.guard.handle(h.message({ id: 'x3', userId: 'spammer', channelId: 'c4' }));
 
     assert.deepStrictEqual(h.deleted.sort(), ['x1', 'x2', 'x3'], 'only the spammer is punished');
-    assert.deepStrictEqual(h.timeouts, [{ userId: 'spammer', ms: SPAM_TIMEOUT_MS, reason: 'cross-channel spam' }]);
+    assert.deepStrictEqual(h.rolesAdded, [], 'no muted role configured in this case, so no mute either');
+    assert.deepStrictEqual(h.timeouts, [], 'and no timeout at all');
     assert.match(h.log[0].content, /<@spammer>/, 'the alert names the spammer, not the bystander');
 });
 
@@ -228,6 +231,7 @@ test('the muted role is added when SPAM_MUTE_ROLE_ID is set', async () => {
     }
 
     assert.deepStrictEqual(h.rolesAdded, [{ userId: 'u1', roleId: 'muted', reason: 'cross-channel spam' }]);
+    assert.deepStrictEqual(h.timeouts, [], 'the role is the whole punishment; no timeout is applied');
 });
 
 test('no role is touched when the muted role is not configured', async () => {
@@ -236,7 +240,9 @@ test('no role is touched when the muted role is not configured', async () => {
         await h.guard.handle(h.message({ id, channelId }));
     }
 
-    assert.deepStrictEqual(h.rolesAdded, [], 'an unset SPAM_MUTE_ROLE_ID means timeout only');
+    assert.deepStrictEqual(h.rolesAdded, [], 'there is no fallback punishment');
+    assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3'], 'the messages are still deleted');
+    assert.match(h.log[0].content, /SPAM_MUTE_ROLE_ID not set/, 'the alert names the missing configuration');
 });
 
 test('a mute role above the bot is refused rather than silently ignored', async () => {
@@ -247,39 +253,55 @@ test('a mute role above the bot is refused rather than silently ignored', async 
     }
 
     assert.deepStrictEqual(h.rolesAdded, []);
-    assert.strictEqual(h.timeouts.length, 1, 'the timeout still happened');
+    assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3'], 'the delete does not depend on the role');
+    assert.match(h.log[0].content, /sits above the bot/, 'the alert explains why nobody was muted');
 });
 
-test('a refused timeout still deletes the messages and still writes the log', async () => {
-    const h = harness({ timeoutRejects: true });
+test('a failed role add still deletes the messages and still writes the log', async () => {
+    process.env.SPAM_MUTE_ROLE_ID = 'muted';
+    const h = harness({ roleAddRejects: true });
     for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
         await h.guard.handle(h.message({ id, channelId }));
     }
 
     assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3']);
     assert.strictEqual(h.log.length, 1);
+    assert.match(h.log[0].content, /muted role failed/);
 });
 
 test('one message that cannot be deleted does not stop the others', async () => {
+    process.env.SPAM_MUTE_ROLE_ID = 'muted';
     const h = harness();
     await h.guard.handle(h.message({ id: 'm1', channelId: 'c1' }));
     await h.guard.handle(h.message({ id: 'm2', channelId: 'c2' }));
     await h.guard.handle(h.message({ id: 'undeletable3', channelId: 'c3' }));
 
     assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2']);
-    assert.strictEqual(h.timeouts.length, 1, 'the punishment does not depend on every delete landing');
+    assert.strictEqual(h.rolesAdded.length, 1, 'the mute does not depend on every delete landing');
 });
 
-test('one punishment per run: the same user cannot be timed out twice for one burst', async () => {
+test('one punishment per run: the same member is not muted twice for one burst', async () => {
+    process.env.SPAM_MUTE_ROLE_ID = 'muted';
     const h = harness();
     for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
         await h.guard.handle(h.message({ id, channelId }));
     }
     await h.guard.handle(h.message({ id: 'm4', channelId: 'c4' }));
 
-    assert.strictEqual(h.timeouts.length, 1);
+    assert.strictEqual(h.rolesAdded.length, 1);
     assert.strictEqual(h.log.length, 1);
     assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3'], 'the burst was already handled');
+});
+
+test('a muted role id that does not exist is named in the alert', async () => {
+    process.env.SPAM_MUTE_ROLE_ID = 'gone';
+    const h = harness();
+    for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
+        await h.guard.handle(h.message({ id, channelId }));
+    }
+
+    assert.deepStrictEqual(h.rolesAdded, []);
+    assert.match(h.log[0].content, /muted role gone not found/);
 });
 
 test('a message with no text is ignored', async () => {
