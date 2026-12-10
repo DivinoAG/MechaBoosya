@@ -11,7 +11,6 @@ const { notify } = require('./guild-log');
 
 const SPAM_WINDOW_MS = 30_000;
 const SPAM_CHANNEL_THRESHOLD = 3;
-const SPAM_TIMEOUT_MS = 10 * 60_000;
 // "lol" in three channels is a member being quick, not spam.
 const MIN_CONTENT_CHARS = 10;
 
@@ -53,55 +52,38 @@ function createSpamGuard({ client, store, log = console, now = Date.now }) {
         const deleted = await Promise.allSettled(hits.map(entry => entry.message.delete()));
         const deletedCount = deleted.filter(result => result.status === 'fulfilled').length;
 
-        const timedOut = await applyTimeout(member);
         const muted = await applyMuteRole(message, member);
 
-        const outcome = [
-            `${deletedCount} of ${hits.length} message(s) deleted in ${channels.size} channels`,
-            timedOut ? `timeout ${Math.round(SPAM_TIMEOUT_MS / 60_000)}m` : 'timeout refused',
-            muted ? 'muted role added' : 'no muted role',
-        ];
         // Fire and forget: the punishment is already done, and a slow log channel must not delay it.
-        notify(client, store, message.guild.id, `🚫 Cross-channel spam by <@${author.id}> (${author.username}) — ${outcome.join(' · ')}`).catch(
+        const outcome = `${deletedCount} of ${hits.length} message(s) deleted in ${channels.size} channels · ${muted}`;
+        notify(client, store, message.guild.id, `🚫 Cross-channel spam by <@${author.id}> (${author.username}) — ${outcome}`).catch(
             () => {},
         );
     }
 
-    async function applyTimeout(member) {
-        if (!member) return false;
-        return member.timeout(SPAM_TIMEOUT_MS, 'cross-channel spam').then(
-            () => true,
-            error => {
-                log.error(`[spam] timeout failed for ${member.id}:`, error.message);
-                return false;
-            },
-        );
-    }
-
+    // The muted role is the punishment; the outcome string is what the alert tells a moderator, so
+    // each way it can fail is named instead of collapsing into "no".
     async function applyMuteRole(message, member) {
         const roleId = process.env.SPAM_MUTE_ROLE_ID;
-        if (!roleId || !member) return false;
+        if (!roleId) return 'SPAM_MUTE_ROLE_ID not set, nobody muted';
+        if (!member) return 'member not in the guild, nobody muted';
 
         try {
-            const role = await message.guild.roles.fetch(roleId);
-            if (!role) {
-                log.warn(`[spam] muted role ${roleId} not found`);
-                return false;
-            }
+            const role = await message.guild.roles.fetch(roleId).catch(() => null);
+            if (!role) return `muted role ${roleId} not found`;
+
             const me = message.guild.members.me;
-            if (me && me.roles.highest.position <= role.position) {
-                log.warn(`[spam] muted role ${roleId} sits above the bot; cannot grant it`);
-                return false;
-            }
+            if (me && me.roles.highest.position <= role.position) return `muted role ${roleId} sits above the bot`;
+
             await member.roles.add(role, 'cross-channel spam');
-            return true;
+            return 'muted role added';
         } catch (error) {
             log.error(`[spam] could not add muted role ${roleId}:`, error.message);
-            return false;
+            return `muted role failed: ${error.message}`;
         }
     }
 
     return { handle, seen };
 }
 
-module.exports = { createSpamGuard, normalize, SPAM_WINDOW_MS, SPAM_CHANNEL_THRESHOLD, SPAM_TIMEOUT_MS, MIN_CONTENT_CHARS };
+module.exports = { createSpamGuard, normalize, SPAM_WINDOW_MS, SPAM_CHANNEL_THRESHOLD, MIN_CONTENT_CHARS };

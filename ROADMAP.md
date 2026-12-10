@@ -12,7 +12,7 @@ Living checklist of agreed work. Rules for whoever executes:
 ## Status
 
 - Live: ranking + birthday tracker in `mecha-boosya` container, deployed from `main` via `POST /deploy`.
-- Gates: Biome, `tsc --checkJs`, `node --check`, 215 tests, coverage floors (94/83/82), pre-commit + CI.
+- Gates: Biome, `tsc --checkJs`, `node --check`, 216 tests, coverage floors (94/83/82), pre-commit + CI.
 - Data: SQLite in a Docker volume; daily snapshot pushed to the wiki repo as
   `raw/mecha-boosya/db/latest.sqlite`; ranking exports ingested every 6 hours.
 
@@ -154,10 +154,11 @@ down, and I run on that Mac, so no alert can reach *me* while it is off. Split t
 
 - [x] **F1. Cross-channel duplicate spam guard.** One member posting the same text in three different
       channels inside 30 s is one spam run, not conversation — the same text from three *different*
-      members is not, and never adds up across authors: the matching messages are deleted, the member
-      is timed out, the muted role is added when `SPAM_MUTE_ROLE_ID` is set, and the alert goes to
-      the configured log channel. Driven by `messageCreate`, so it sees exactly the channels the bot
-      can read. Bots, repeats inside one channel, and very short messages are ignored (`6bb76fe`).
+      members is not, and never adds up across authors: the matching messages are deleted, the muted
+      role is added, and the alert goes to the configured log channel. Driven by `messageCreate`, so
+      it sees exactly the channels the bot can read. Bots, repeats inside one channel, and very short
+      messages are ignored (`6bb76fe`). The role is the whole punishment — the 10-minute timeout was
+      dropped at the user's request, so the mute lasts until a moderator removes it.
 
 ## Decisions taken
 
