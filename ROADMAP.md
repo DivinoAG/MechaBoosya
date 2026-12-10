@@ -12,7 +12,7 @@ Living checklist of agreed work. Rules for whoever executes:
 ## Status
 
 - Live: ranking + birthday tracker in `mecha-boosya` container, deployed from `main` via `POST /deploy`.
-- Gates: Biome, `tsc --checkJs`, `node --check`, 196 tests, coverage floors (94/83/82), pre-commit + CI.
+- Gates: Biome, `tsc --checkJs`, `node --check`, 212 tests, coverage floors (94/83/82), pre-commit + CI.
 - Data: SQLite in a Docker volume; daily snapshot pushed to the wiki repo as
   `raw/mecha-boosya/db/latest.sqlite`; ranking exports ingested every 6 hours.
 
@@ -152,11 +152,11 @@ down, and I run on that Mac, so no alert can reach *me* while it is off. Split t
 
 ## F. Anti-spam
 
-- [ ] **F1. Cross-channel duplicate spam guard.** The same text posted in three different channels
+- [x] **F1. Cross-channel duplicate spam guard.** The same text posted in three different channels
       inside 30 s is one spam run, not conversation: the matching messages are deleted, the member
       is timed out, the muted role is added when `SPAM_MUTE_ROLE_ID` is set, and the alert goes to
       the configured log channel. Driven by `messageCreate`, so it sees exactly the channels the bot
-      can read. Bots, repeats inside one channel, and very short messages are ignored.
+      can read. Bots, repeats inside one channel, and very short messages are ignored (`6bb76fe`).
 
 ## Decisions taken
 
