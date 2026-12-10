@@ -19,15 +19,21 @@ function normalize(content) {
         .trim();
 }
 
-// A run can be text, a link or an embed-only message, so the compared payload is the text when
-// there is one and the embed's url/title/description when the text is empty. A link posted as text
-// needs nothing extra: it is already the content.
+// A run can be text, a link, an embed-only message or a file with no caption, so the compared
+// payload is the text when there is one, then the embed's url/title/description, then the files'
+// name and size. A link posted as text needs nothing extra: it is already the content.
+// shortcut: a caption wins over the attachment, so identical images with different text never match;
+// attachment urls are useless for comparison because they carry the message id.
 function keyOf(message) {
     const text = normalize(message.content);
     if (text) return text;
 
     const embeds = message.embeds ?? [];
-    return normalize(embeds.map(embed => `${embed.url ?? ''} ${embed.title ?? ''} ${embed.description ?? ''}`).join(' '));
+    const embedKey = normalize(embeds.map(embed => `${embed.url ?? ''} ${embed.title ?? ''} ${embed.description ?? ''}`).join(' '));
+    if (embedKey) return embedKey;
+
+    const files = [...(message.attachments?.values?.() ?? [])].map(file => `${file.name}:${file.size}`);
+    return normalize(files.join(' '));
 }
 
 function createSpamGuard({ client, store, log = console, now = Date.now }) {
@@ -38,7 +44,7 @@ function createSpamGuard({ client, store, log = console, now = Date.now }) {
         if (message.author?.bot || !message.guild) return;
 
         const key = keyOf(message);
-        if (!key) return; // attachment-only: no comparable payload
+        if (!key) return; // nothing comparable: an empty message with no embed and no file
 
         const at = now();
         const entries = (seen.get(message.author.id) ?? []).filter(entry => at - entry.at < SPAM_WINDOW_MS);

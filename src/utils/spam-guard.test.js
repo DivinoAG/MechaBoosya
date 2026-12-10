@@ -68,11 +68,12 @@ function harness({ rolePosition = 10, muteRolePosition = 5, roleAddRejects = fal
         };
     }
 
-    function message({ id, userId = 'u1', content = TEXT, channelId, channelName = channelId, bot = false, embeds }) {
+    function message({ id, userId = 'u1', content = TEXT, channelId, channelName = channelId, bot = false, embeds, attachments }) {
         return {
             id,
             content,
             embeds,
+            attachments,
             channelId,
             channel: { id: channelId, name: channelName },
             author: { id: userId, bot, username: `user-${userId}` },
@@ -168,6 +169,34 @@ test('an empty message and a different embed do not match each other', async () 
     await h.guard.handle(h.message({ id: 'm3', channelId: 'c3', content: 'some actual text' }));
 
     assert.deepStrictEqual(h.deleted, []);
+});
+
+test('the same file with no caption in three channels is a hit', async () => {
+    const h = harness();
+    for (const [id, channelId] of [['m1', 'c1'], ['m2', 'c2'], ['m3', 'c3']]) {
+        await h.guard.handle(h.message({ id, channelId, content: '', attachments: new Map([['a1', { name: 'nitro.png', size: 47_213 }]]) }));
+    }
+
+    assert.deepStrictEqual(h.deleted.sort(), ['m1', 'm2', 'm3']);
+});
+
+test('the same file name at a different size is not the same file', async () => {
+    const h = harness();
+    await h.guard.handle(h.message({ id: 'm1', channelId: 'c1', content: '', attachments: new Map([['a1', { name: 'shot.png', size: 1_000 }]]) }));
+    await h.guard.handle(h.message({ id: 'm2', channelId: 'c2', content: '', attachments: new Map([['a1', { name: 'shot.png', size: 2_000 }]]) }));
+    await h.guard.handle(h.message({ id: 'm3', channelId: 'c3', content: '', attachments: new Map([['a1', { name: 'shot.png', size: 3_000 }]]) }));
+
+    assert.deepStrictEqual(h.deleted, []);
+});
+
+test('a caption takes precedence over the file, so identical images with different captions do not match', async () => {
+    const h = harness();
+    const file = new Map([['a1', { name: 'nitro.png', size: 47_213 }]]);
+    await h.guard.handle(h.message({ id: 'm1', channelId: 'c1', content: 'look at this', attachments: file }));
+    await h.guard.handle(h.message({ id: 'm2', channelId: 'c2', content: 'and this too', attachments: file }));
+    await h.guard.handle(h.message({ id: 'm3', channelId: 'c3', content: 'one more here', attachments: file }));
+
+    assert.deepStrictEqual(h.deleted, [], 'the documented shortcut: the text is what gets compared');
 });
 
 test('the same text from different members is not spam, however many channels it reaches', async () => {
