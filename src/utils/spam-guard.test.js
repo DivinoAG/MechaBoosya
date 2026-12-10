@@ -116,6 +116,40 @@ test('the same text in three channels is deleted, the member timed out and the l
     assert.deepStrictEqual(h.log[0].allowedMentions, { parse: [] }, 'the alert must not ping anyone');
 });
 
+test('the same text from different members is not spam, however many channels it reaches', async () => {
+    const h = harness();
+    await h.guard.handle(h.message({ id: 'm1', userId: 'u1', channelId: 'c1' }));
+    await h.guard.handle(h.message({ id: 'm2', userId: 'u2', channelId: 'c2' }));
+    await h.guard.handle(h.message({ id: 'm3', userId: 'u3', channelId: 'c3' }));
+
+    assert.deepStrictEqual(h.deleted, [], 'only one member repeating the text is a spam run');
+    assert.deepStrictEqual(h.timeouts, []);
+    assert.deepStrictEqual(h.log, []);
+});
+
+test('two members at two channels each do not add up to one spam run', async () => {
+    const h = harness();
+    await h.guard.handle(h.message({ id: 'a1', userId: 'u1', channelId: 'c1' }));
+    await h.guard.handle(h.message({ id: 'a2', userId: 'u1', channelId: 'c2' }));
+    await h.guard.handle(h.message({ id: 'b1', userId: 'u2', channelId: 'c1' }));
+    await h.guard.handle(h.message({ id: 'b2', userId: 'u2', channelId: 'c2' }));
+
+    assert.deepStrictEqual(h.deleted, []);
+    assert.deepStrictEqual(h.timeouts, []);
+});
+
+test('a bystander posting the same text loses nothing', async () => {
+    const h = harness();
+    await h.guard.handle(h.message({ id: 'x1', userId: 'spammer', channelId: 'c1' }));
+    await h.guard.handle(h.message({ id: 'x2', userId: 'spammer', channelId: 'c2' }));
+    await h.guard.handle(h.message({ id: 'bystander', userId: 'u2', channelId: 'c3' }));
+    await h.guard.handle(h.message({ id: 'x3', userId: 'spammer', channelId: 'c4' }));
+
+    assert.deepStrictEqual(h.deleted.sort(), ['x1', 'x2', 'x3'], 'only the spammer is punished');
+    assert.deepStrictEqual(h.timeouts, [{ userId: 'spammer', ms: SPAM_TIMEOUT_MS, reason: 'cross-channel spam' }]);
+    assert.match(h.log[0].content, /<@spammer>/, 'the alert names the spammer, not the bystander');
+});
+
 test('two channels inside the window is not spam', async () => {
     const h = harness();
     await h.guard.handle(h.message({ id: 'm1', channelId: 'c1' }));
